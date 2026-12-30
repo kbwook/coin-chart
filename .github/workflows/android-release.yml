@@ -1,0 +1,78 @@
+name: Android APK Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release tag version (e.g. v1.0.1)'
+        required: true
+        default: 'v1.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Run unit tests (:domain:analysis)
+        run: ./gradlew :domain:analysis:test
+
+      - name: Build installable APK
+        run: ./gradlew :app:assembleDebug
+
+      - name: Prepare Release APK artifact
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG_NAME="${GITHUB_REF#refs/tags/}"
+          else
+            TAG_NAME="${INPUT_VERSION:-v1.0.0}"
+          fi
+          echo "TAG_NAME=${TAG_NAME}" >> "$GITHUB_ENV"
+          mkdir -p release_assets
+          cp app/build/outputs/apk/debug/app-debug.apk "release_assets/BitcoinTracer-${TAG_NAME}.apk"
+          sha256sum "release_assets/BitcoinTracer-${TAG_NAME}.apk" > "release_assets/BitcoinTracer-${TAG_NAME}.apk.sha256"
+
+      - name: Publish GitHub Release with APK
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.TAG_NAME }}
+          name: "Bitcoin Tracer ${{ env.TAG_NAME }}"
+          body: |
+            ## Bitcoin Tracer ${{ env.TAG_NAME }}
+
+            ### 스마트폰 설치 방법
+            1. 아래 **Assets**에서 `BitcoinTracer-${{ env.TAG_NAME }}.apk` 파일을 휴대폰으로 다운로드합니다.
+            2. 다운로드한 APK 파일을 탭하여 설치합니다. (최초 설치 시 *알 수 없는 앱 설치 허용* 필요)
+            3. 설치 후 홈 화면 길게 누르기 → **위젯** → **Bitcoin Tracer**에서 3종 위젯(2×1, 4×2, 4×3)을 추가해 실시간 모니터링을 시작하세요.
+
+            ### 주요 기능
+            - **멀티 거래소 실시간 차트**: Upbit(KRW), Binance(USDT), OKX(USDT) WebSocket + 김치 프리미엄
+            - **상용 차트 엔진**: 캔들/하이킨아시/라인/영역/OHLC/풋프린트, 15종+ 보조지표, 드로잉, 멀티 타임프레임 2분할
+            - **Dangun Chart 핵심 기능**: 실시간 패턴 감지 & 진입/손절/목표가 오버레이, 항목별 투명 시그널 근거, 무효화 가격, 횡보 관망 표기, CVD/VPVR/호가창·고래 체결
+            - **홈 화면 위젯 지속 모니터링**: Jetpack Glance 3종 위젯 + 절전(WorkManager)/실시간(Foreground WebSocket) 2-Tier 갱신
+          files: |
+            release_assets/BitcoinTracer-${{ env.TAG_NAME }}.apk
+            release_assets/BitcoinTracer-${{ env.TAG_NAME }}.apk.sha256
+          generate_release_notes: true
